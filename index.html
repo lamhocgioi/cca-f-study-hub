@@ -856,6 +856,32 @@
   .status-badge.err { background: var(--bad-bg); color: var(--bad); }
   .status-badge.skip { background: var(--panel-2); color: var(--ink-faint); }
 
+  .q-top-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .exp-toggle-btn {
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--ink-soft);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .exp-toggle-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .exp-toggle-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
   .flag-btn {
     border: 1px solid var(--line);
     background: transparent;
@@ -7148,6 +7174,7 @@ if not extraction.get("vendor"):  # missing critical field
     answers: {},   // idx -> sorted array of selected option indices, e.g. [1] or [0, 2]
     locked: {},    // idx -> true once graded & locked
     flagged: {},
+    showExp: {},   // idx -> true nếu đang bật giải thích cho câu đó
     submitted: false,
     secondsLeft: EXAM_SECONDS,
     timerId: null,
@@ -7250,6 +7277,7 @@ if not extraction.get("vendor"):  # missing critical field
     examState.answers = {};
     examState.locked = {};
     examState.flagged = {};
+    examState.showExp = {};
     examState.submitted = false;
     examState.reviewFilter = "all";
 
@@ -7376,6 +7404,19 @@ if not extraction.get("vendor"):  # missing critical field
       else statusBadge = '<span class="status-badge err">✗ Sai · Đã khóa</span>';
     }
 
+    var expVisible = !!examState.showExp[idx];
+    var hasAnyExp = !!(
+      q.generalExplanation ||
+      q.review ||
+      q.vi ||
+      q.options.some(function (o) { return !!o.explanation; })
+    );
+    var expBtnHtml = hasAnyExp
+      ? '<button type="button" class="exp-toggle-btn' + (expVisible ? " active" : "") + '" data-toggle-exp-idx="' + idx + '">' +
+          (expVisible ? "🙈 Ẩn giải thích" : "💡 Giải thích") +
+        "</button>"
+      : "";
+
     var flagCls = examState.flagged[idx] ? "flag-btn active" : "flag-btn";
     var flagLabel = examState.flagged[idx] ? "🚩 Đã đánh dấu" : "⚑ Đánh dấu";
 
@@ -7401,9 +7442,10 @@ if not extraction.get("vendor"):  # missing critical field
           optCls.push("wrong-selected");
           tagHtml = '<span class="opt-tag bad">✗ Bạn chọn</span>';
         }
-        if (!q.generalExplanation && opt.explanation) {
-          expHtml = '<div class="opt-exp">' + escapeHtml(opt.explanation) + "</div>";
-        }
+      }
+
+      if (expVisible && !q.generalExplanation && opt.explanation) {
+        expHtml = '<div class="opt-exp">' + escapeHtml(opt.explanation) + "</div>";
       }
 
       optsHtml +=
@@ -7429,12 +7471,14 @@ if not extraction.get("vendor"):  # missing critical field
         "</div>";
     }
 
-    var revHtml = isLocked && q.review ? renderReviewCallout(q.review, null) : "";
+    var revHtml = expVisible && q.review ? renderReviewCallout(q.review, null) : "";
     var genExpHtml = "";
-    if (isLocked && q.generalExplanation) {
+    if (expVisible && q.generalExplanation) {
       genExpHtml = '<div class="general-exp">' + renderMarkdownExplanation(q.generalExplanation, null) + "</div>";
     }
-    var viHtml = isLocked && q.vi ? renderVietnameseDetails(q.vi, q.optionOrder, q.correctIndices, null) : "";
+    var viHtml = expVisible && q.vi
+      ? renderVietnameseDetails(q.vi, q.optionOrder, isLocked ? q.correctIndices : null, null)
+      : "";
 
     return (
       '<div class="q-top">' +
@@ -7445,7 +7489,10 @@ if not extraction.get("vendor"):  # missing critical field
           origBadge +
           statusBadge +
         "</div>" +
-        '<button type="button" class="' + flagCls + '" data-flag-idx="' + idx + '">' + flagLabel + "</button>" +
+        '<div class="q-top-actions">' +
+          expBtnHtml +
+          '<button type="button" class="' + flagCls + '" data-flag-idx="' + idx + '">' + flagLabel + "</button>" +
+        "</div>" +
       "</div>" +
       '<div class="q-stem">' + escapeHtml(q.question) + "</div>" +
       '<div class="opt-group">' + optsHtml + "</div>" +
@@ -7504,6 +7551,16 @@ if not extraction.get("vendor"):  # missing critical field
   }
 
   examQuestionList.addEventListener("click", function (e) {
+    // 0. Explanation toggle per question
+    var expBtn = e.target.closest("[data-toggle-exp-idx]");
+    if (expBtn) {
+      var eIdx = Number(expBtn.getAttribute("data-toggle-exp-idx"));
+      if (examState.showExp[eIdx]) delete examState.showExp[eIdx];
+      else examState.showExp[eIdx] = true;
+      refreshSingleExamCard(eIdx);
+      return;
+    }
+
     // 1. Flag toggle
     var flagBtn = e.target.closest("[data-flag-idx]");
     if (flagBtn) {
@@ -7525,6 +7582,7 @@ if not extraction.get("vendor"):  # missing critical field
       var sel = examState.answers[mIdx] || [];
       if (sel.length === 0) return;
       examState.locked[mIdx] = true;
+      examState.showExp[mIdx] = true;
       refreshSingleExamCard(mIdx);
       renderPalette();
       updateExamProgress();
@@ -7563,6 +7621,7 @@ if not extraction.get("vendor"):  # missing critical field
       // Single-select: immediately record, grade, and lock!
       examState.answers[qIdx] = [oIdx];
       examState.locked[qIdx] = true;
+      examState.showExp[qIdx] = true;
       refreshSingleExamCard(qIdx);
       renderPalette();
       updateExamProgress();
@@ -7578,6 +7637,7 @@ if not extraction.get("vendor"):  # missing critical field
     // Lock all questions (including any unanswered ones so their correct answers & explanations are revealed)
     examState.questions.forEach(function (q, idx) {
       examState.locked[idx] = true;
+      examState.showExp[idx] = true;
     });
 
     var tally = computeExamTally();
